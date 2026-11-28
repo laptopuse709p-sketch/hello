@@ -257,6 +257,11 @@ public class MainActivity extends AppCompatActivity {
             private int lastService;
 
             @Override
+            public void onDrawerStateChanged(final int newState) {
+                refreshIncognitoTitle(); // the Home icon may have changed it
+            }
+
+            @Override
             public void onDrawerOpened(final View drawerView) {
                 lastService = ServiceHelper.getSelectedServiceId(MainActivity.this);
             }
@@ -336,12 +341,17 @@ public class MainActivity extends AppCompatActivity {
      * Home button: from another page, go back to the same Home feed (no refresh);
      * on Home itself, scroll to the top, or refresh when already at the top.
      */
-    private void toggleIncognito() {
-        final boolean on = IncognitoHelper.toggle(this);
+    private void refreshIncognitoTitle() {
         final MenuItem item = drawerLayoutBinding.navigation.getMenu().findItem(ITEM_ID_INCOGNITO);
         if (item != null) {
-            item.setTitle(on ? R.string.incognito_on : R.string.incognito_off);
+            item.setTitle(IncognitoHelper.isOn(this)
+                    ? R.string.incognito_on : R.string.incognito_off);
         }
+    }
+
+    private void toggleIncognito() {
+        final boolean on = IncognitoHelper.toggle(this);
+        refreshIncognitoTitle();
         android.widget.Toast.makeText(this,
                 on ? R.string.incognito_enabled_msg : R.string.incognito_disabled_msg,
                 android.widget.Toast.LENGTH_SHORT).show();
