@@ -121,6 +121,7 @@ import org.schabi.newpipe.player.ui.PopupPlayerUi;
 import org.schabi.newpipe.player.ui.VideoPlayerUi;
 import org.schabi.newpipe.util.DependentPreferenceHelper;
 import org.schabi.newpipe.util.ExtractorHelper;
+import org.schabi.newpipe.util.InfoCache;
 import org.schabi.newpipe.util.ListHelper;
 import org.schabi.newpipe.util.NavigationHelper;
 import org.schabi.newpipe.util.SerializedCache;
@@ -1611,6 +1612,19 @@ public final class Player implements PlaybackListener, Listener {
             case ERROR_CODE_PARSING_MANIFEST_MALFORMED:
             case ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED:
             case ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED:
+                // 403/410 from the video server = the stream link expired or was refused.
+                // Forget the saved stream info (it holds the old link), then reload from the
+                // current position a limited number of times.
+                if (error.errorCode == ERROR_CODE_IO_BAD_HTTP_STATUS
+                        && isExpiredLinkError(error) && playQueue != null
+                        && playQueue.getItem() != null && allowAutoRetry()) {
+                    InfoCache.getInstance().removeInfo(playQueue.getItem().getServiceId(),
+                            playQueue.getItem().getUrl(), InfoCache.Type.STREAM);
+                    isCatchableException = true;
+                    setRecovery();
+                    reloadPlayQueueManager();
+                    break;
+                }
                 // Source errors, signal on playQueue and move on:
                 if (!exoPlayerIsNull() && playQueue != null) {
                     playQueue.error();
@@ -1999,6 +2013,20 @@ public final class Player implements PlaybackListener, Listener {
     private void registerStreamViewed() {
         getCurrentStreamInfo().ifPresent(info -> databaseUpdateDisposable
                 .add(recordManager.onViewed(info).onErrorComplete().subscribe()));
+    }
+
+    private static boolean isExpiredLinkError(@NonNull final PlaybackException error) {
+        Throwable cause = error.getCause();
+        while (cause != null) {
+            if (cause instanceof com.google.android.exoplayer2.upstream.HttpDataSource
+                    .InvalidResponseCodeException) {
+                final int code = ((com.google.android.exoplayer2.upstream.HttpDataSource
+                        .InvalidResponseCodeException) cause).responseCode;
+                return code == 403 || code == 410;
+            }
+            cause = cause.getCause();
+        }
+        return false;
     }
 
     private void saveStreamProgressState(final long progressMillis) {
