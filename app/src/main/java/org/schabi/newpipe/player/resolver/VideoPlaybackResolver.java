@@ -11,8 +11,11 @@ import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.MediaItem;
 import com.google.android.exoplayer2.source.MediaSource;
 import com.google.android.exoplayer2.source.MergingMediaSource;
+import com.google.android.exoplayer2.source.ProgressiveMediaSource;
+import com.google.android.exoplayer2.upstream.DefaultHttpDataSource;
 
 import org.schabi.newpipe.extractor.MediaFormat;
+import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.extractor.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.SubtitlesStream;
@@ -65,6 +68,19 @@ public class VideoPlaybackResolver implements PlaybackResolver {
     @Override
     @Nullable
     public MediaSource resolve(@NonNull final StreamInfo info) {
+        if (info.getServiceId() == ServiceList.YouTube.getServiceId()) {
+            try {
+                streamSourceType = SourceType.VIDEO_WITH_AUDIO_OR_AUDIO_ONLY;
+                final String url = YtDlpResolver.getStreamUrl(info.getUrl());
+                final MediaItem item = MediaItem.fromUri(url);
+                return new ProgressiveMediaSource.Factory(new DefaultHttpDataSource.Factory())
+                        .createMediaSource(item);
+            } catch (final Exception e) {
+                Log.e(TAG, "Unable to resolve YouTube stream via yt-dlp", e);
+                return null;
+            }
+        }
+
         final MediaSource liveSource = PlaybackResolver.maybeBuildLiveMediaSource(dataSource, info);
         if (liveSource != null) {
             streamSourceType = SourceType.LIVE_STREAM;
