@@ -321,6 +321,9 @@ dependencies {
     // Date and time formatting
     implementation(libs.ocpsoft.prettytime)
 
+    // yt-dlp
+    implementation("io.github.junkfood02.youtubedl-android:library:0.17.2")
+
     // Debugging and memory leak detection
     debugImplementation(libs.squareup.leakcanary.watcher)
     debugImplementation(libs.squareup.leakcanary.plumber)
