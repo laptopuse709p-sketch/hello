@@ -3,6 +3,11 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:installLocation="auto">
 
+    <!-- The yt-dlp library needs Android 7 (API 24); the app still installs on Android 6,
+         where yt-dlp is simply skipped (see YtDlpResolver.isSupported) -->
+    <uses-sdk
+        tools:overrideLibrary="com.yausername.youtubedl_android,com.yausername.youtubedl_common" />
+
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

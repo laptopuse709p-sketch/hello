@@ -3,6 +3,7 @@ package org.schabi.newpipe
 import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationManagerCompat
@@ -102,7 +103,9 @@ open class App :
             Localization.getPreferredLocalization(this),
             Localization.getPreferredContentCountry(this)
         )
-        YoutubeDL.getInstance().init(this)
+        if (Build.VERSION.SDK_INT >= 24) {
+            YoutubeDL.getInstance().init(this)
+        }
         Localization.initPrettyTime(Localization.resolvePrettyTime())
 
         BridgeStateSaverInitializer.init(this)

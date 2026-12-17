@@ -68,23 +68,28 @@ public class VideoPlaybackResolver implements PlaybackResolver {
     @Override
     @Nullable
     public MediaSource resolve(@NonNull final StreamInfo info) {
-        if (info.getServiceId() == ServiceList.YouTube.getServiceId()) {
+        final MediaSource liveSource = PlaybackResolver.maybeBuildLiveMediaSource(dataSource, info);
+        if (liveSource != null) {
+            streamSourceType = SourceType.LIVE_STREAM;
+            return liveSource;
+        }
+
+        if (info.getServiceId() == ServiceList.YouTube.getServiceId()
+                && YtDlpResolver.isSupported()) {
             try {
-                streamSourceType = SourceType.VIDEO_WITH_AUDIO_OR_AUDIO_ONLY;
                 final String url = YtDlpResolver.getStreamUrl(info.getUrl());
-                final MediaItem item = MediaItem.fromUri(url);
+                // The tag is required: the player reads stream info from it
+                final MediaItem item = new MediaItem.Builder()
+                        .setUri(url)
+                        .setTag(StreamInfoTag.of(info))
+                        .build();
+                streamSourceType = SourceType.VIDEO_WITH_AUDIO_OR_AUDIO_ONLY;
                 return new ProgressiveMediaSource.Factory(new DefaultHttpDataSource.Factory())
                         .createMediaSource(item);
             } catch (final Exception e) {
                 Log.e(TAG, "Unable to resolve YouTube stream via yt-dlp", e);
                 return null;
             }
-        }
-
-        final MediaSource liveSource = PlaybackResolver.maybeBuildLiveMediaSource(dataSource, info);
-        if (liveSource != null) {
-            streamSourceType = SourceType.LIVE_STREAM;
-            return liveSource;
         }
 
         final List<MediaSource> mediaSources = new ArrayList<>();
