@@ -86,9 +86,11 @@ public class VideoPlaybackResolver implements PlaybackResolver {
                 streamSourceType = SourceType.VIDEO_WITH_AUDIO_OR_AUDIO_ONLY;
                 return new ProgressiveMediaSource.Factory(new DefaultHttpDataSource.Factory())
                         .createMediaSource(item);
-            } catch (final Exception e) {
+            } catch (final YtDlpResolver.YtDlpException e) {
+                // Already retried once inside YtDlpResolver. Rethrow so the player shows
+                // the readable message instead of a vague "unable to resolve source".
                 Log.e(TAG, "Unable to resolve YouTube stream via yt-dlp", e);
-                return null;
+                throw e;
             }
         }
 

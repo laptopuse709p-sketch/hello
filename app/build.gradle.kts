@@ -139,6 +139,11 @@ configure<ApplicationExtension> {
     }
 
     packaging {
+        jniLibs {
+            // yt-dlp's Python and ffmpeg are shipped as native libraries and must be
+            // unpacked to disk to be run
+            useLegacyPackaging = true
+        }
         resources {
             // remove two files which belong to jsoup
             // no idea how they ended up in the META-INF dir...
@@ -323,6 +328,7 @@ dependencies {
 
     // yt-dlp
     implementation("io.github.junkfood02.youtubedl-android:library:0.17.2")
+    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.17.2")
 
     // Debugging and memory leak detection
     debugImplementation(libs.squareup.leakcanary.watcher)

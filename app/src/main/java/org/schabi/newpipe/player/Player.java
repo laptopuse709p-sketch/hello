@@ -1650,6 +1650,11 @@ public final class Player implements PlaybackListener, Listener {
                     if (!exoPlayerIsNull()) {
                         simpleExoPlayer.pause();
                     }
+                    final String ytDlpMessage = findYtDlpErrorMessage(error);
+                    if (ytDlpMessage != null) {
+                        android.widget.Toast.makeText(context, ytDlpMessage,
+                                android.widget.Toast.LENGTH_LONG).show();
+                    }
                 }
                 break;
             default:
@@ -2013,6 +2018,19 @@ public final class Player implements PlaybackListener, Listener {
     private void registerStreamViewed() {
         getCurrentStreamInfo().ifPresent(info -> databaseUpdateDisposable
                 .add(recordManager.onViewed(info).onErrorComplete().subscribe()));
+    }
+
+    @Nullable
+    private static String findYtDlpErrorMessage(@NonNull final PlaybackException error) {
+        Throwable cause = error.getCause();
+        while (cause != null) {
+            if (cause instanceof org.schabi.newpipe.player.resolver.YtDlpResolver
+                    .YtDlpException) {
+                return cause.getMessage();
+            }
+            cause = cause.getCause();
+        }
+        return null;
     }
 
     private static boolean isExpiredLinkError(@NonNull final PlaybackException error) {

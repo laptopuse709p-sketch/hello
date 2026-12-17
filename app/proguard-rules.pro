@@ -57,3 +57,6 @@
 
 # See https://github.com/TeamNewPipe/NewPipe/issues/13508
 -keep class org.ocpsoft.prettytime.i18n.Resources* { *; }
+
+# yt-dlp library: its JSON mapper reads fields by name
+-keep class com.yausername.** { *; }
