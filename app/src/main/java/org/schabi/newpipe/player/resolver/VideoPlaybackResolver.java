@@ -143,7 +143,20 @@ public class VideoPlaybackResolver implements PlaybackResolver {
 
         // Below are auxiliary media sources
 
-        // Create subtitle sources
+        addSubtitleSources(info, mediaSources);
+
+        if (mediaSources.size() == 1) {
+            return mediaSources.get(0);
+        } else {
+            return new MergingMediaSource(true, mediaSources.toArray(new MediaSource[0]));
+        }
+    }
+
+    /**
+     * Adds the subtitle tracks of the stream (if any) to the given list of media sources.
+     */
+    private void addSubtitleSources(@NonNull final StreamInfo info,
+                                    @NonNull final List<MediaSource> mediaSources) {
         final List<SubtitlesStream> subtitlesStreams = info.getSubtitles();
         if (subtitlesStreams != null) {
             // Torrent and non URL subtitles are not supported by ExoPlayer
@@ -167,12 +180,6 @@ public class VideoPlaybackResolver implements PlaybackResolver {
                     mediaSources.add(textSource);
                 }
             }
-        }
-
-        if (mediaSources.size() == 1) {
-            return mediaSources.get(0);
-        } else {
-            return new MergingMediaSource(true, mediaSources.toArray(new MediaSource[0]));
         }
     }
 
@@ -212,14 +219,18 @@ public class VideoPlaybackResolver implements PlaybackResolver {
         try {
             final YtDlpResolver.Streams streams =
                     YtDlpResolver.getStreams(info.getUrl(), maxHeight);
-            final MediaSource video = buildYtDlpSource(streams.getVideo(), tag);
+            final List<MediaSource> sources = new ArrayList<>();
+            sources.add(buildYtDlpSource(streams.getVideo(), tag));
             if (streams.getAudio() == null) {
                 streamSourceType = SourceType.VIDEO_WITH_AUDIO_OR_AUDIO_ONLY;
-                return video;
+            } else {
+                sources.add(buildYtDlpSource(streams.getAudio(), tag));
+                streamSourceType = SourceType.VIDEO_WITH_SEPARATED_AUDIO;
             }
-            streamSourceType = SourceType.VIDEO_WITH_SEPARATED_AUDIO;
-            return new MergingMediaSource(true, video,
-                    buildYtDlpSource(streams.getAudio(), tag));
+            addSubtitleSources(info, sources);
+            return sources.size() == 1
+                    ? sources.get(0)
+                    : new MergingMediaSource(true, sources.toArray(new MediaSource[0]));
         } catch (final YtDlpResolver.YtDlpException e) {
             // Already retried once inside YtDlpResolver. Rethrow so the player shows
             // the readable message instead of a vague "unable to resolve source".
