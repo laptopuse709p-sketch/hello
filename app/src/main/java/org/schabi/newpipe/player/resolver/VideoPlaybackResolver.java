@@ -76,22 +76,7 @@ public class VideoPlaybackResolver implements PlaybackResolver {
 
         if (info.getServiceId() == ServiceList.YouTube.getServiceId()
                 && YtDlpResolver.isSupported()) {
-            try {
-                final String url = YtDlpResolver.getStreamUrl(info.getUrl());
-                // The tag is required: the player reads stream info from it
-                final MediaItem item = new MediaItem.Builder()
-                        .setUri(url)
-                        .setTag(StreamInfoTag.of(info))
-                        .build();
-                streamSourceType = SourceType.VIDEO_WITH_AUDIO_OR_AUDIO_ONLY;
-                return new ProgressiveMediaSource.Factory(new DefaultHttpDataSource.Factory())
-                        .createMediaSource(item);
-            } catch (final YtDlpResolver.YtDlpException e) {
-                // Already retried once inside YtDlpResolver. Rethrow so the player shows
-                // the readable message instead of a vague "unable to resolve source".
-                Log.e(TAG, "Unable to resolve YouTube stream via yt-dlp", e);
-                throw e;
-            }
+            return resolveWithYtDlp(info);
         }
 
         final List<MediaSource> mediaSources = new ArrayList<>();
@@ -189,6 +174,70 @@ public class VideoPlaybackResolver implements PlaybackResolver {
         } else {
             return new MergingMediaSource(true, mediaSources.toArray(new MediaSource[0]));
         }
+    }
+
+    /**
+     * Plays a YouTube video with links from yt-dlp. The quality picked in the player menu
+     * (or the default quality setting) decides the maximum height asked from yt-dlp, and
+     * separate video and audio files are merged so 1080p, 1440p (2K) and above work.
+     */
+    @NonNull
+    private MediaSource resolveWithYtDlp(@NonNull final StreamInfo info) {
+        final List<VideoStream> videoStreamsList = ListHelper.getSortedStreamVideosList(context,
+                getPlayableStreams(info.getVideoStreams(), info.getServiceId()),
+                getPlayableStreams(info.getVideoOnlyStreams(), info.getServiceId()), false, true);
+        final List<AudioStream> audioStreamsList =
+                getFilteredAudioStreams(context, info.getAudioStreams());
+
+        final int videoIndex;
+        if (videoStreamsList.isEmpty()) {
+            videoIndex = -1;
+        } else if (playbackQuality == null) {
+            videoIndex = qualityResolver.getDefaultResolutionIndex(videoStreamsList);
+        } else {
+            videoIndex = qualityResolver.getOverrideResolutionIndex(videoStreamsList,
+                    getPlaybackQuality());
+        }
+        final int audioIndex =
+                ListHelper.getAudioFormatIndex(context, audioStreamsList, audioTrack);
+
+        // The tag feeds the quality menu in the player UI
+        final MediaItemTag tag =
+                StreamInfoTag.of(info, videoStreamsList, videoIndex, audioStreamsList, audioIndex);
+        final int maxHeight = tag.getMaybeQuality()
+                .map(MediaItemTag.Quality::getSelectedVideoStream)
+                .map(VideoStream::getHeight)
+                .orElse(0);
+
+        try {
+            final YtDlpResolver.Streams streams =
+                    YtDlpResolver.getStreams(info.getUrl(), maxHeight);
+            final MediaSource video = buildYtDlpSource(streams.getVideo(), tag);
+            if (streams.getAudio() == null) {
+                streamSourceType = SourceType.VIDEO_WITH_AUDIO_OR_AUDIO_ONLY;
+                return video;
+            }
+            streamSourceType = SourceType.VIDEO_WITH_SEPARATED_AUDIO;
+            return new MergingMediaSource(true, video,
+                    buildYtDlpSource(streams.getAudio(), tag));
+        } catch (final YtDlpResolver.YtDlpException e) {
+            // Already retried once inside YtDlpResolver. Rethrow so the player shows
+            // the readable message instead of a vague "unable to resolve source".
+            Log.e(TAG, "Unable to resolve YouTube stream via yt-dlp", e);
+            throw e;
+        }
+    }
+
+    @NonNull
+    private static MediaSource buildYtDlpSource(@NonNull final YtDlpResolver.Source source,
+                                                @NonNull final MediaItemTag tag) {
+        final MediaItem item = new MediaItem.Builder()
+                .setUri(source.getUrl())
+                .setTag(tag)
+                .build();
+        return new ProgressiveMediaSource.Factory(new DefaultHttpDataSource.Factory()
+                .setDefaultRequestProperties(source.getHeaders()))
+                .createMediaSource(item);
     }
 
     /**

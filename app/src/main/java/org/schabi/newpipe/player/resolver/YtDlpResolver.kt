@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit
 object YtDlpResolver {
     private const val TAG = "YtDlpResolver"
     private const val INIT_WAIT_SECONDS = 90L
+    private const val DEFAULT_MAX_HEIGHT = 1080
 
     private val initDone = CountDownLatch(1)
 
@@ -63,12 +64,19 @@ object YtDlpResolver {
         ).start()
     }
 
+    /** One downloadable stream: its link plus the request headers yt-dlp says it needs. */
+    class Source(val url: String, val headers: Map<String, String>)
+
+    /** The video, and the separate audio when the video file has no sound of its own. */
+    class Streams(val video: Source, val audio: Source?)
+
     /**
-     * Returns a playable stream URL for [videoUrl]. Retries once with a fresh request if the
-     * first attempt fails, then throws a [YtDlpException] with a readable message.
+     * Returns the best stream(s) for [videoUrl] no taller than [maxHeight] pixels
+     * (use 0 for the default of 1080). Retries once with a fresh request if the first
+     * attempt fails, then throws a [YtDlpException] with a readable message.
      */
     @JvmStatic
-    fun getStreamUrl(videoUrl: String): String {
+    fun getStreams(videoUrl: String, maxHeight: Int): Streams {
         if (!initDone.await(INIT_WAIT_SECONDS, TimeUnit.SECONDS) || !ready) {
             throw YtDlpException("yt-dlp is not ready (it failed to start or is still starting)")
         }
@@ -76,7 +84,7 @@ object YtDlpResolver {
         var lastError: Throwable? = null
         repeat(2) { attempt ->
             try {
-                return fetchUrl(videoUrl)
+                return fetchStreams(videoUrl, maxHeight)
             } catch (e: InterruptedException) {
                 throw e
             } catch (e: Exception) {
@@ -90,12 +98,33 @@ object YtDlpResolver {
         )
     }
 
-    private fun fetchUrl(videoUrl: String): String {
+    private fun fetchStreams(videoUrl: String, maxHeight: Int): Streams {
+        val h = if (maxHeight > 0) maxHeight else DEFAULT_MAX_HEIGHT
+        // 1) separate video (not AV1, which many phones cannot decode) + audio,
+        // 2) the same allowing AV1, 3) a single file with sound as a last resort
+        val format = "bv*[height<=$h][vcodec!^=av01]+ba/bv*[height<=$h]+ba/b[height<=$h]/b"
         val request = YoutubeDLRequest(videoUrl).apply {
-            addOption("-f", "best[ext=mp4]/best")
+            addOption("-f", format)
             addOption("--no-playlist")
         }
-        return YoutubeDL.getInstance().getInfo(request).url
+        val info = YoutubeDL.getInstance().getInfo(request)
+
+        val formats = info.requestedFormats
+        if (formats != null && formats.size >= 2) {
+            val video = formats.firstOrNull { hasVideo(it.vcodec) && it.url != null }
+            val audio = formats.firstOrNull { !hasVideo(it.vcodec) && it.url != null }
+            if (video != null && audio != null) {
+                return Streams(
+                    Source(video.url!!, video.httpHeaders ?: emptyMap()),
+                    Source(audio.url!!, audio.httpHeaders ?: emptyMap())
+                )
+            }
+        }
+
+        val url = info.url ?: formats?.firstOrNull { it.url != null }?.url
             ?: throw YtDlpException("yt-dlp returned no stream URL")
+        return Streams(Source(url, info.httpHeaders ?: emptyMap()), null)
     }
+
+    private fun hasVideo(codec: String?) = codec != null && codec != "none"
 }
