@@ -21,6 +21,7 @@ object YtDlpResolver {
     private const val DEFAULT_MAX_HEIGHT = 1080
     private const val CACHE_MILLIS = 10 * 60 * 1000L
     private const val FALLBACK_MILLIS = 10 * 60 * 1000L
+    private const val REFUSED_WINDOW_MILLIS = 90 * 1000L
 
     private val initDone = CountDownLatch(1)
 
@@ -68,6 +69,26 @@ object YtDlpResolver {
     @JvmStatic
     fun markExtractorFailed() {
         useUntil = System.currentTimeMillis() + FALLBACK_MILLIS
+    }
+
+    private var lastRefusedUrl: String? = null
+    private var lastRefusedTime = 0L
+
+    /**
+     * Called whenever YouTube refuses a link. A single refusal is usually just an old link
+     * (for example after switching Wi-Fi to mobile data), and a fresh link from NewPipe's
+     * extractor fixes it in about a second. If the same video is refused again right after
+     * that, YouTube is really blocking us, so switch to yt-dlp.
+     */
+    @JvmStatic
+    @Synchronized
+    fun onLinkRefused(videoUrl: String) {
+        val now = System.currentTimeMillis()
+        if (videoUrl == lastRefusedUrl && now - lastRefusedTime < REFUSED_WINDOW_MILLIS) {
+            markExtractorFailed()
+        }
+        lastRefusedUrl = videoUrl
+        lastRefusedTime = now
     }
 
     /** True while yt-dlp should be used instead of NewPipe's own links. */

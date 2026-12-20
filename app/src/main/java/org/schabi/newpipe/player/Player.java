@@ -1627,8 +1627,11 @@ public final class Player implements PlaybackListener, Listener {
                         && playQueue.getItem() != null
                         && playQueue.getItem().getServiceId() == org.schabi.newpipe.extractor
                         .ServiceList.YouTube.getServiceId()) {
-                    // YouTube refused the normal link: use yt-dlp for the next few minutes
-                    org.schabi.newpipe.player.resolver.YtDlpResolver.markExtractorFailed();
+                    // YouTube refused the link. The first time we just get a fresh link the
+                    // fast way (the old one may belong to your previous network). Only if the
+                    // fresh one is refused too, use yt-dlp for the next few minutes.
+                    org.schabi.newpipe.player.resolver.YtDlpResolver
+                            .onLinkRefused(playQueue.getItem().getUrl());
                 }
                 if (error.errorCode == ERROR_CODE_IO_BAD_HTTP_STATUS
                         && isExpiredLinkError(error) && playQueue != null
