@@ -1624,6 +1624,14 @@ public final class Player implements PlaybackListener, Listener {
                 // current position a limited number of times.
                 if (error.errorCode == ERROR_CODE_IO_BAD_HTTP_STATUS
                         && isExpiredLinkError(error) && playQueue != null
+                        && playQueue.getItem() != null
+                        && playQueue.getItem().getServiceId() == org.schabi.newpipe.extractor
+                        .ServiceList.YouTube.getServiceId()) {
+                    // YouTube refused the normal link: use yt-dlp for the next few minutes
+                    org.schabi.newpipe.player.resolver.YtDlpResolver.markExtractorFailed();
+                }
+                if (error.errorCode == ERROR_CODE_IO_BAD_HTTP_STATUS
+                        && isExpiredLinkError(error) && playQueue != null
                         && playQueue.getItem() != null && allowAutoRetry()) {
                     InfoCache.getInstance().removeInfo(playQueue.getItem().getServiceId(),
                             playQueue.getItem().getUrl(), InfoCache.Type.STREAM);

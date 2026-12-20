@@ -75,7 +75,7 @@ public class VideoPlaybackResolver implements PlaybackResolver {
         }
 
         if (info.getServiceId() == ServiceList.YouTube.getServiceId()
-                && YtDlpResolver.isSupported()) {
+                && YtDlpResolver.shouldUse()) {
             return resolveWithYtDlp(info);
         }
 

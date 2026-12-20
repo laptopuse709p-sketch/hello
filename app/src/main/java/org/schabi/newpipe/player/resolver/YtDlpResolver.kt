@@ -20,6 +20,7 @@ object YtDlpResolver {
     private const val INIT_WAIT_SECONDS = 90L
     private const val DEFAULT_MAX_HEIGHT = 1080
     private const val CACHE_MILLIS = 10 * 60 * 1000L
+    private const val FALLBACK_MILLIS = 10 * 60 * 1000L
 
     private val initDone = CountDownLatch(1)
 
@@ -56,6 +57,22 @@ object YtDlpResolver {
 
     /** The video, and the separate audio when the video file has no sound of its own. */
     class Streams(val video: Source, val audio: Source?)
+
+    @Volatile
+    private var useUntil = 0L
+
+    /**
+     * Videos normally use NewPipe's own (fast) links. When YouTube refuses one (403/410),
+     * this switches to yt-dlp for the next [FALLBACK_MILLIS], then NewPipe is tried again.
+     */
+    @JvmStatic
+    fun markExtractorFailed() {
+        useUntil = System.currentTimeMillis() + FALLBACK_MILLIS
+    }
+
+    /** True while yt-dlp should be used instead of NewPipe's own links. */
+    @JvmStatic
+    fun shouldUse(): Boolean = isSupported() && System.currentTimeMillis() < useUntil
 
     /** yt-dlp only works on Android 7 (API 24) and newer. */
     @JvmStatic
