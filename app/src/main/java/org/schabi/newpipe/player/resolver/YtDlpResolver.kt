@@ -93,27 +93,6 @@ object YtDlpResolver {
         ).start()
     }
 
-    /**
-     * Starts getting the links of [videoUrl] in the background, so they are already there when
-     * the user presses play. Safe to call many times.
-     */
-    @JvmStatic
-    fun prefetch(videoUrl: String) {
-        if (!isSupported()) return
-        Thread(
-            {
-                try {
-                    if (initDone.await(INIT_WAIT_SECONDS, TimeUnit.SECONDS) && ready) {
-                        formatsOf(videoUrl)
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "yt-dlp prefetch failed", e)
-                }
-            },
-            "ytdlp-prefetch"
-        ).start()
-    }
-
     /** Forget the saved links of a video, e.g. after a playback error. */
     @JvmStatic
     fun invalidate(videoUrl: String) {
