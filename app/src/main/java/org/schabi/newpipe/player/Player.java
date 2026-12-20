@@ -1590,6 +1590,13 @@ public final class Player implements PlaybackListener, Listener {
     public void onPlayerError(@NonNull final PlaybackException error) {
         Log.e(TAG, "ExoPlayer - onPlayerError() called with:", error);
 
+        if (currentMetadata != null && org.schabi.newpipe.player.resolver.YtDlpResolver
+                .isSupported()) {
+            // The saved yt-dlp link may be the cause: make the next try fetch a fresh one
+            org.schabi.newpipe.player.resolver.YtDlpResolver
+                    .invalidate(currentMetadata.getStreamUrl());
+        }
+
         saveStreamProgressState();
         boolean isCatchableException = false;
 

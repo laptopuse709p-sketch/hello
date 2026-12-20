@@ -40,6 +40,12 @@ configure<ApplicationExtension> {
     namespace = NEWPIPE_APPLICATION_ID_OLD
 
     defaultConfig {
+        ndk {
+            // Only ship 64-bit ARM libraries (nearly all phones from the last ~8 years).
+            // yt-dlp's Python and ffmpeg are huge, and bundling them for 4 CPU types made
+            // the APK 148 MB. Remove this line if you need 32-bit ARM or emulator support.
+            abiFilters += "arm64-v8a"
+        }
         applicationId = NEWPIPE_APPLICATION_ID_OLD
         resValue("string", "app_name", "Pipe")
         minSdk {

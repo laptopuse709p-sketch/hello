@@ -6,6 +6,7 @@ import android.util.Log
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -18,7 +19,15 @@ object YtDlpResolver {
     private const val INIT_WAIT_SECONDS = 90L
     private const val DEFAULT_MAX_HEIGHT = 1080
 
+    private const val CACHE_MILLIS = 10 * 60 * 1000L
+
     private val initDone = CountDownLatch(1)
+
+    private class Cached(val streams: Streams, val time: Long)
+
+    // Asking yt-dlp takes seconds, so reuse a link for a short time (replay, quality
+    // switch, rotating the screen). Links are tied to your IP, so errors drop the cache.
+    private val cache = ConcurrentHashMap<String, Cached>()
 
     @Volatile
     private var ready = false
@@ -81,10 +90,20 @@ object YtDlpResolver {
             throw YtDlpException("yt-dlp is not ready (it failed to start or is still starting)")
         }
 
+        val key = "$videoUrl|$maxHeight"
+        val cached = cache[key]
+        if (cached != null && System.currentTimeMillis() - cached.time < CACHE_MILLIS) {
+            return cached.streams
+        }
+
         var lastError: Throwable? = null
         repeat(2) { attempt ->
             try {
-                return fetchStreams(videoUrl, maxHeight)
+                val started = System.currentTimeMillis()
+                val streams = fetchStreams(videoUrl, maxHeight)
+                Log.i(TAG, "yt-dlp took ${System.currentTimeMillis() - started} ms")
+                cache[key] = Cached(streams, System.currentTimeMillis())
+                return streams
             } catch (e: InterruptedException) {
                 throw e
             } catch (e: Exception) {
@@ -96,6 +115,12 @@ object YtDlpResolver {
             "yt-dlp could not get a playable link: ${lastError?.message ?: "unknown error"}",
             lastError
         )
+    }
+
+    /** Forget the saved links of a video, e.g. after a playback error, so the next try is fresh. */
+    @JvmStatic
+    fun invalidate(videoUrl: String) {
+        cache.keys.removeAll { it.startsWith("$videoUrl|") }
     }
 
     private fun fetchStreams(videoUrl: String, maxHeight: Int): Streams {
