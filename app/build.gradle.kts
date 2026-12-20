@@ -42,7 +42,7 @@ configure<ApplicationExtension> {
     defaultConfig {
         ndk {
             // Only ship 64-bit ARM libraries (nearly all phones from the last ~8 years).
-            // yt-dlp's Python and ffmpeg are huge, and bundling them for 4 CPU types made
+            // yt-dlp's Python is big, and bundling it for 4 CPU types made
             // the APK 148 MB. Remove this line if you need 32-bit ARM or emulator support.
             abiFilters += "arm64-v8a"
         }
@@ -146,7 +146,7 @@ configure<ApplicationExtension> {
 
     packaging {
         jniLibs {
-            // yt-dlp's Python and ffmpeg are shipped as native libraries and must be
+            // yt-dlp's Python is shipped as a native library and must be
             // unpacked to disk to be run
             useLegacyPackaging = true
         }
@@ -334,7 +334,6 @@ dependencies {
 
     // yt-dlp
     implementation("io.github.junkfood02.youtubedl-android:library:0.17.2")
-    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.17.2")
 
     // Debugging and memory leak detection
     debugImplementation(libs.squareup.leakcanary.watcher)

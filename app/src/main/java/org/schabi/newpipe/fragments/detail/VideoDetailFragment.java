@@ -1628,6 +1628,11 @@ public final class VideoDetailFragment
 
     @Override
     public void handleResult(@NonNull final StreamInfo info) {
+        if (info.getServiceId() == org.schabi.newpipe.extractor.ServiceList.YouTube
+                .getServiceId()) {
+            // Start getting the yt-dlp links now, so playback starts faster
+            org.schabi.newpipe.player.resolver.YtDlpResolver.prefetch(info.getUrl());
+        }
         super.handleResult(info);
 
         // warm the cache for the next likely videos so switching is instant

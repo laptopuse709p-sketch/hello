@@ -3,38 +3,59 @@ package org.schabi.newpipe.player.resolver
 import android.content.Context
 import android.os.Build
 import android.util.Log
-import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
-import java.util.concurrent.ConcurrentHashMap
+import com.yausername.youtubedl_android.mapper.VideoFormat
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
 /**
- * Gets a playable YouTube stream link from yt-dlp.
- * Must only be called off the main thread (it waits for yt-dlp and runs it).
+ * Gets playable YouTube stream links from yt-dlp.
+ * [getStreams] must only be called off the main thread (it waits for yt-dlp).
  */
 object YtDlpResolver {
     private const val TAG = "YtDlpResolver"
     private const val INIT_WAIT_SECONDS = 90L
     private const val DEFAULT_MAX_HEIGHT = 1080
-
     private const val CACHE_MILLIS = 10 * 60 * 1000L
 
     private val initDone = CountDownLatch(1)
 
-    private class Cached(val streams: Streams, val time: Long)
-
-    // Asking yt-dlp takes seconds, so reuse a link for a short time (replay, quality
-    // switch, rotating the screen). Links are tied to your IP, so errors drop the cache.
-    private val cache = ConcurrentHashMap<String, Cached>()
-
     @Volatile
     private var ready = false
+
+    /**
+     * One yt-dlp run per video lists every format. It is saved for a few minutes (and shared
+     * with a run that is still in progress), so switching quality, replaying or a retry
+     * does not ask YouTube again. Links are tied to your IP, so errors drop the saved list.
+     */
+    private class Entry(val time: Long, fetch: () -> List<VideoFormat>) {
+        @Volatile
+        var failed = false
+
+        val task = FutureTask<List<VideoFormat>> {
+            try {
+                fetch()
+            } catch (e: Throwable) {
+                failed = true
+                throw e
+            }
+        }
+    }
+
+    private val cache = HashMap<String, Entry>()
 
     /** Thrown when yt-dlp cannot give a link. The message is meant to be shown to the user. */
     class YtDlpException(message: String, cause: Throwable? = null) :
         RuntimeException(message, cause)
+
+    /** One downloadable stream: its link plus the request headers yt-dlp says it needs. */
+    class Source(val url: String, val headers: Map<String, String>)
+
+    /** The video, and the separate audio when the video file has no sound of its own. */
+    class Streams(val video: Source, val audio: Source?)
 
     /** yt-dlp only works on Android 7 (API 24) and newer. */
     @JvmStatic
@@ -53,7 +74,6 @@ object YtDlpResolver {
             {
                 try {
                     YoutubeDL.getInstance().init(appContext)
-                    FFmpeg.getInstance().init(appContext)
                     ready = true
                 } catch (e: Throwable) {
                     Log.e(TAG, "yt-dlp failed to initialise", e)
@@ -73,11 +93,32 @@ object YtDlpResolver {
         ).start()
     }
 
-    /** One downloadable stream: its link plus the request headers yt-dlp says it needs. */
-    class Source(val url: String, val headers: Map<String, String>)
+    /**
+     * Starts getting the links of [videoUrl] in the background, so they are already there when
+     * the user presses play. Safe to call many times.
+     */
+    @JvmStatic
+    fun prefetch(videoUrl: String) {
+        if (!isSupported()) return
+        Thread(
+            {
+                try {
+                    if (initDone.await(INIT_WAIT_SECONDS, TimeUnit.SECONDS) && ready) {
+                        formatsOf(videoUrl)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "yt-dlp prefetch failed", e)
+                }
+            },
+            "ytdlp-prefetch"
+        ).start()
+    }
 
-    /** The video, and the separate audio when the video file has no sound of its own. */
-    class Streams(val video: Source, val audio: Source?)
+    /** Forget the saved links of a video, e.g. after a playback error. */
+    @JvmStatic
+    fun invalidate(videoUrl: String) {
+        synchronized(cache) { cache.remove(videoUrl) }
+    }
 
     /**
      * Returns the best stream(s) for [videoUrl] no taller than [maxHeight] pixels
@@ -90,25 +131,16 @@ object YtDlpResolver {
             throw YtDlpException("yt-dlp is not ready (it failed to start or is still starting)")
         }
 
-        val key = "$videoUrl|$maxHeight"
-        val cached = cache[key]
-        if (cached != null && System.currentTimeMillis() - cached.time < CACHE_MILLIS) {
-            return cached.streams
-        }
-
         var lastError: Throwable? = null
         repeat(2) { attempt ->
             try {
-                val started = System.currentTimeMillis()
-                val streams = fetchStreams(videoUrl, maxHeight)
-                Log.i(TAG, "yt-dlp took ${System.currentTimeMillis() - started} ms")
-                cache[key] = Cached(streams, System.currentTimeMillis())
-                return streams
+                return pick(formatsOf(videoUrl), maxHeight)
             } catch (e: InterruptedException) {
                 throw e
             } catch (e: Exception) {
-                lastError = e
-                Log.w(TAG, "yt-dlp attempt ${attempt + 1} failed", e)
+                lastError = if (e is ExecutionException) e.cause ?: e else e
+                invalidate(videoUrl)
+                Log.w(TAG, "yt-dlp attempt ${attempt + 1} failed", lastError)
             }
         }
         throw YtDlpException(
@@ -117,39 +149,87 @@ object YtDlpResolver {
         )
     }
 
-    /** Forget the saved links of a video, e.g. after a playback error, so the next try is fresh. */
-    @JvmStatic
-    fun invalidate(videoUrl: String) {
-        cache.keys.removeAll { it.startsWith("$videoUrl|") }
-    }
-
-    private fun fetchStreams(videoUrl: String, maxHeight: Int): Streams {
-        val h = if (maxHeight > 0) maxHeight else DEFAULT_MAX_HEIGHT
-        // 1) separate video (not AV1, which many phones cannot decode) + audio,
-        // 2) the same allowing AV1, 3) a single file with sound as a last resort
-        val format = "bv*[height<=$h][vcodec!^=av01]+ba/bv*[height<=$h]+ba/b[height<=$h]/b"
-        val request = YoutubeDLRequest(videoUrl).apply {
-            addOption("-f", format)
-            addOption("--no-playlist")
-        }
-        val info = YoutubeDL.getInstance().getInfo(request)
-
-        val formats = info.requestedFormats
-        if (formats != null && formats.size >= 2) {
-            val video = formats.firstOrNull { hasVideo(it.vcodec) && it.url != null }
-            val audio = formats.firstOrNull { !hasVideo(it.vcodec) && it.url != null }
-            if (video != null && audio != null) {
-                return Streams(
-                    Source(video.url!!, video.httpHeaders ?: emptyMap()),
-                    Source(audio.url!!, audio.httpHeaders ?: emptyMap())
-                )
+    private fun formatsOf(videoUrl: String): List<VideoFormat> {
+        var creator = false
+        val entry = synchronized(cache) {
+            val old = cache[videoUrl]
+            val stale = old != null && old.task.isDone &&
+                (old.failed || System.currentTimeMillis() - old.time > CACHE_MILLIS)
+            if (old == null || stale) {
+                creator = true
+                Entry(System.currentTimeMillis()) { fetchFormats(videoUrl) }
+                    .also { cache[videoUrl] = it }
+            } else {
+                old
             }
         }
-
-        val url = info.url ?: formats?.firstOrNull { it.url != null }?.url
-            ?: throw YtDlpException("yt-dlp returned no stream URL")
-        return Streams(Source(url, info.httpHeaders ?: emptyMap()), null)
+        if (creator) entry.task.run()
+        return entry.task.get()
     }
 
-    private fun hasVideo(codec: String?) = codec != null && codec != "none"
+    private fun fetchFormats(videoUrl: String): List<VideoFormat> {
+        val started = System.currentTimeMillis()
+        val request = YoutubeDLRequest(videoUrl).apply { addOption("--no-playlist") }
+        val info = YoutubeDL.getInstance().getInfo(request)
+        Log.i(TAG, "yt-dlp took ${System.currentTimeMillis() - started} ms")
+
+        val formats = ArrayList<VideoFormat>()
+        info.formats?.let { formats.addAll(it) }
+        info.requestedFormats?.let { formats.addAll(it) }
+        val usable = formats.filter { isPlayable(it) }
+        if (usable.isEmpty()) {
+            val url = info.url ?: throw YtDlpException("yt-dlp returned no stream URL")
+            throw YtDlpException("yt-dlp found no playable format (only $url)")
+        }
+        return usable
+    }
+
+    private fun isPlayable(f: VideoFormat): Boolean {
+        val url = f.url ?: return false
+        return f.ext in setOf("mp4", "webm", "m4a") &&
+            !url.contains("/manifest/") && !url.contains(".m3u8")
+    }
+
+    private fun hasVideo(f: VideoFormat) = f.vcodec != null && f.vcodec != "none"
+    private fun hasAudio(f: VideoFormat) = f.acodec != null && f.acodec != "none"
+
+    private fun source(f: VideoFormat) = Source(f.url!!, f.httpHeaders ?: emptyMap())
+
+    private fun pick(formats: List<VideoFormat>, maxHeight: Int): Streams {
+        val h = if (maxHeight > 0) maxHeight else DEFAULT_MAX_HEIGHT
+
+        val videoOnly = formats.filter { hasVideo(it) && !hasAudio(it) && it.height > 0 }
+        val audioOnly = formats.filter { hasAudio(it) && !hasVideo(it) }
+
+        if (videoOnly.isNotEmpty() && audioOnly.isNotEmpty()) {
+            var candidates = videoOnly.filter { it.height <= h }
+            if (candidates.isEmpty()) candidates = listOf(videoOnly.minBy { it.height })
+            // AV1 cannot be played by many phones: only use it when nothing else exists
+            val noAv1 = candidates.filter { it.vcodec?.startsWith("av01") != true }
+            if (noAv1.isNotEmpty()) candidates = noAv1
+            val video = candidates.maxWith(
+                compareBy<VideoFormat>({ it.height }, { it.fps }, { it.tbr })
+            )
+
+            // Skip dubbed and "DRC" tracks when the original/default audio is listed
+            var audios = audioOnly
+            val defaults = audios.filter {
+                it.formatNote?.contains("default", ignoreCase = true) == true
+            }
+            if (defaults.isNotEmpty()) audios = defaults
+            val noDrc = audios.filter { it.formatNote?.contains("drc", ignoreCase = true) != true }
+            if (noDrc.isNotEmpty()) audios = noDrc
+            val audio = audios.maxWith(
+                compareBy<VideoFormat>({ it.abr }, { if (it.ext == "m4a") 1 else 0 })
+            )
+            return Streams(source(video), source(audio))
+        }
+
+        // Single file with sound (usually 360p)
+        val combined = formats.filter { hasVideo(it) && hasAudio(it) }
+        val best = combined.filter { it.height <= h }.maxByOrNull { it.height }
+            ?: combined.maxByOrNull { it.height }
+            ?: throw YtDlpException("yt-dlp found no playable video format")
+        return Streams(source(best), null)
+    }
 }
