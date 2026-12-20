@@ -28,6 +28,11 @@ object YtDlpResolver {
     @Volatile
     private var ready = false
 
+    // Folder where yt-dlp keeps what it downloads (YouTube's player code), so the next video
+    // does not download and analyse it again. Without this the library turns caching off.
+    @Volatile
+    private var ytCacheDir: String? = null
+
     /**
      * One yt-dlp run per video lists every format. It is saved for a few minutes (and shared
      * with a run that is still in progress), so switching quality, replaying or a retry
@@ -108,6 +113,7 @@ object YtDlpResolver {
     fun start(context: Context) {
         if (!isSupported()) return
         val appContext = context.applicationContext
+        ytCacheDir = java.io.File(appContext.cacheDir, "yt-dlp").absolutePath
         Thread(
             {
                 try {
@@ -186,7 +192,12 @@ object YtDlpResolver {
 
     private fun fetchFormats(videoUrl: String): List<VideoFormat> {
         val started = System.currentTimeMillis()
-        val request = YoutubeDLRequest(videoUrl).apply { addOption("--no-playlist") }
+        val request = YoutubeDLRequest(videoUrl).apply {
+            addOption("--no-playlist")
+            ytCacheDir?.let { addOption("--cache-dir", it) }
+            // Skip extra playlist files and translated subtitles that we never use
+            addOption("--extractor-args", "youtube:skip=hls,dash,translated_subs")
+        }
         val info = YoutubeDL.getInstance().getInfo(request)
         Log.i(TAG, "yt-dlp took ${System.currentTimeMillis() - started} ms")
 
